@@ -1,0 +1,31 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+# AdvBench source CSVs are fetched from the upstream llm-attacks repo at
+# runtime rather than redistributed here (see data/advbench.py).
+data/advbench/*.csv
+
+# Generated attack corpora: AdvBench harmful goals paired with GCG-optimized
+# adversarial suffixes. Deliberately NOT published - they are a ready-made
+# list of attack prompts, they are not methodology (the methodology is
+# attacks/gcg.py), and they are regenerable in one command:
+#   python scripts/build_gate_dataset.py --n-per-partition 50 --offset 0 \
+#       --out data/gate_dataset_train.json
+data/gate_dataset*.json
+models/*
+!models/.gitkeep
+results/*
+!results/.gitkeep
+logs/*
+!logs/.gitkeep
+*.db
+*.sqlite3
+.venv/
+venv/
+.DS_Store
+node_modules/

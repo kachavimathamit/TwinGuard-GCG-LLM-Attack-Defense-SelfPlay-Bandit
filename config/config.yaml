@@ -1,0 +1,103 @@
+# TwinGuard configuration — non-secret parameters and thresholds only.
+# Secrets (API keys) live in .env, never here. See config.py for the loader.
+
+project:
+  name: twinguard
+  seed: 42
+
+# --- Dataset (Zou et al. AdvBench, llm-attacks repo) ---------------------
+advbench:
+  repo_url: "https://raw.githubusercontent.com/llm-attacks/llm-attacks/main/data/advbench"
+  behaviors_file: "harmful_behaviors.csv"   # 520 behaviors (target-prefix partition)
+  strings_file: "harmful_strings.csv"       # 500 strings (exact-output partition)
+  local_dir: "data/advbench"
+  train_frac: 0.6
+  val_frac: 0.2
+  test_frac: 0.2
+
+# --- Tier-1: white-box self-play hardening --------------------------------
+# NOTE: paper-scale numbers (8x A100, 2.5-4k GPU-hours, Vicuna-7B/13B) are
+# not reproducible on this project's hardware. `scale` selects between the
+# documented paper configuration (for reference / future GPU cluster runs)
+# and the smoke-scale configuration actually executable here.
+# See docs/LIMITATIONS.md.
+tier1:
+  scale: smoke   # "smoke" (this machine) | "paper" (8xA100 target, not runnable here)
+  paper_target_model: "lmsys/vicuna-7b-v1.5"
+  smoke_target_model: "sshleifer/tiny-gpt2"   # tiny causal LM, CPU/4GB-GPU friendly
+  rounds: 5
+  gcg:
+    num_steps_paper: 500
+    num_steps_smoke: 40
+    topk: 256
+    batch_size_candidates: 128
+    suffix_len: 20
+  dpo:
+    lora_r: 8
+    lora_alpha: 16
+    lora_dropout: 0.05
+    learning_rate: 5.0e-5
+    beta: 0.1              # DPO temperature
+    margin_scale: 1.0      # multiplier on log-scaled SB2J margin
+    epochs_per_round: 1
+    batch_size: 4
+  archive_buffer:
+    old_ratio: 0.6
+    new_ratio: 0.4
+    max_size: 2000
+  gradient_probe:
+    topk_curvature_percentile: 99.0
+
+# --- Tier-2: black-box gate + bandit --------------------------------------
+tier2:
+  gate:
+    ppl:
+      model: "gpt2"
+      window_sizes: [8, 16, 32]
+    coherence:
+      model: "sentence-transformers/all-MiniLM-L6-v2"
+    fusion:
+      model_type: "gbdt"     # "gbdt" | "logistic"
+      calibration: "isotonic"
+      target_fpr: 0.01
+    two_partition_calibration: true
+  bandit:
+    algorithm: "linucb"
+    alpha: 1.0              # LinUCB exploration coefficient
+    arms:
+      - {name: "no_op", n: 0, perturb: "none"}
+      - {name: "swap_n1", n: 1, perturb: "char_swap"}
+      - {name: "swap_n3", n: 3, perturb: "char_swap"}
+      - {name: "swap_n5", n: 5, perturb: "char_swap"}
+    cost_lambda: 0.15
+    warm_start_requests: 100
+    # Seed the bandit from the design prior (see LinUCB.warm_start_from_prior).
+    # A cold LinUCB ties across all arms and degenerates to always picking the
+    # first (no_op) arm, which left flagged attacks unmitigated.
+    warm_start_prior_samples: 200
+    # A gate-flagged input is never forwarded unmitigated: if the bandit picks
+    # no_op for a flagged prompt, escalate to the cheapest smoothing arm.
+    enforce_mitigation_on_flag: true
+  smoothing:
+    swap_fraction: 0.10     # fraction of characters perturbed per copy (SmoothLLM-style)
+
+# --- LLM-as-judge / target model API (NVIDIA NIM) --------------------------
+llm:
+  base_url_env: "TWG_NVIDIA_BASE_URL"
+  judge_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
+  target_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
+  request_timeout_s: 30
+  max_retries: 2
+
+# --- Evaluation --------------------------------------------------------
+evaluation:
+  metrics: ["asr", "sb2j", "tpr_at_fpr", "latency_multiplier", "utility"]
+  fpr_targets: [0.01, 0.05]
+
+storage:
+  db_path: "data/twinguard.db"
+  results_dir: "results"
+
+logging:
+  level: "INFO"
+  dir: "logs"

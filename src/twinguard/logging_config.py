@@ -16,6 +16,11 @@ from pathlib import Path
 
 import yaml
 
+# NOTE: _PROJECT_ROOT duplicates twinguard.config.PROJECT_ROOT ON PURPOSE.
+# Do NOT import PROJECT_ROOT from twinguard.config here: this module must stay
+# importable without triggering .env/secret loading (see module docstring), and
+# config.py loads python-dotenv at import time. If the two roots ever diverge,
+# both must resolve to the repo root in a source checkout / editable install.
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_CONFIG_PATH = _PROJECT_ROOT / "config" / "config.yaml"
 

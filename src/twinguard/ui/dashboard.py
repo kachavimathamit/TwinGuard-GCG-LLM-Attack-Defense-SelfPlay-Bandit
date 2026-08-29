@@ -66,6 +66,7 @@ with tab_run:
                     bandit.warm_start_from_prior(
                         n_samples=int(cfg.get("tier2", "bandit", "warm_start_prior_samples", default=200)),
                         seed=cfg.get("project", "seed", default=42),
+                        prior_weight=float(cfg.get("tier2", "bandit", "prior_weight", default=1.0)),
                     )
                     replayed = bandit.warm_start_from_events(db.list_events(limit=500))
                     st.session_state["bandit"] = bandit

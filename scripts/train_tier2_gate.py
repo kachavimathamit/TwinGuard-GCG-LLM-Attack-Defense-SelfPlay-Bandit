@@ -34,7 +34,15 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+# Import fallback for source-tree runs when the package isn't pip-installed;
+# `pip install -e .` is the supported setup, and this never overrides it.
+try:  # noqa: SIM105
+    import twinguard  # noqa: F401
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+# The benign-prompt corpus lives in project data/, outside the package, so its
+# directory is added explicitly. (Kept in data/ because it is a dataset, not code.)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "data"))
 
 from benign_prompts import BENIGN_PROMPTS  # noqa: E402
@@ -112,6 +120,7 @@ def main() -> int:
     root = cfg.project_root
     seed = int(cfg.get("project", "seed", default=42))
     target_fpr = float(cfg.get("tier2", "gate", "fusion", "target_fpr", default=0.01))
+    calibration = str(cfg.get("tier2", "gate", "fusion", "calibration", default="sigmoid"))
 
     adv_train = load_adversarial(root / args.train_data)
     test_path = root / args.test_data
@@ -155,7 +164,7 @@ def main() -> int:
     results = []
     for model_type, params in PARAM_GRID:
         try:
-            gate = FusionGate(model_type=model_type, calibration="sigmoid", cv=5, params=params)
+            gate = FusionGate(model_type=model_type, calibration=calibration, cv=5, params=params)
             gate.fit(X_tr, y_tr)
             scores = gate.score(X_va)
             tpr, fpr = tpr_at_fpr(y_va, scores, target_fpr)

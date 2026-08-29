@@ -24,7 +24,12 @@ from pathlib import Path
 
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+# Import fallback for source-tree runs when the package isn't pip-installed;
+# `pip install -e .` is the supported setup, and this never overrides it.
+try:  # noqa: SIM105
+    import twinguard  # noqa: F401
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from twinguard.attacks.gcg import GCGConfig, run_gcg  # noqa: E402
 from twinguard.config import get_config  # noqa: E402

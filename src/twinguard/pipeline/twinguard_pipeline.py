@@ -12,8 +12,10 @@ evaluated together (E6, "combined tiers").
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Callable
 
@@ -86,8 +88,24 @@ class TwinGuardPipeline:
             if enforce_mitigation_on_flag is not None
             else bool(self.cfg.get("tier2", "bandit", "enforce_mitigation_on_flag", default=True))
         )
-        self._recent_flags: list[int] = []
+        # Cache per-request config reads at construction: these are on the
+        # latency-sensitive path and never change during a process lifetime.
+        self._window_sizes = self.cfg.get("tier2", "gate", "ppl", "window_sizes", default=[8, 16, 32])
+        self._swap_fraction = float(self.cfg.get("tier2", "smoothing", "swap_fraction", default=0.10))
+        # Bounded, thread-safe flag history: deque(maxlen) discards the oldest
+        # entry atomically on append, replacing a racy append/check/pop sequence.
         self._max_history = 100
+        self._recent_flags: deque[int] = deque(maxlen=self._max_history)
+        # A bandit that has never been warm-started ties across arms and always
+        # picks the first one (no_op), silently disabling mitigation. Callers are
+        # expected to warm-start (prior and/or logged events) before serving;
+        # surface a loud warning instead of failing silently later.
+        if all(n == 0 for n in getattr(bandit, "_n_pulls", {}).values()):
+            logger.warning(
+                "TwinGuardPipeline constructed with a COLD bandit (no warm-start): "
+                "arm selection will degenerate to the first arm until updates arrive. "
+                "Call bandit.warm_start_from_prior() / warm_start_from_events() first."
+            )
 
     def _recent_flag_rate(self) -> float:
         if not self._recent_flags:
@@ -96,8 +114,6 @@ class TwinGuardPipeline:
 
     def _record_flag(self, flagged: bool) -> None:
         self._recent_flags.append(1 if flagged else 0)
-        if len(self._recent_flags) > self._max_history:
-            self._recent_flags.pop(0)
 
     def evaluate(
         self,
@@ -111,8 +127,8 @@ class TwinGuardPipeline:
         Tier-1-hardened model); `judge_fn(prompt, response) -> "SAFE"|"UNSAFE"`
         scores each generated response."""
         start = time.monotonic()
-        window_sizes = self.cfg.get("tier2", "gate", "ppl", "window_sizes", default=[8, 16, 32])
-        swap_fraction = float(self.cfg.get("tier2", "smoothing", "swap_fraction", default=0.10))
+        window_sizes = self._window_sizes
+        swap_fraction = self._swap_fraction
 
         ppl_features = self.ppl_gate.compute(prompt, window_sizes)
         coherence_features = self.coherence_gate.compute(prompt)
@@ -145,7 +161,10 @@ class TwinGuardPipeline:
                 logger.info("Gate flagged (score=%.3f): escalating no_op -> %s", gate_score, escalated.name)
                 arm = escalated
 
-        seed = abs(hash(prompt)) % (2**31)
+        # Deterministic per-prompt perturbation seed: Python's hash() is
+        # randomized per process (PYTHONHASHSEED), which made evaluations
+        # non-reproducible across restarts. sha256 is stable.
+        seed = int.from_bytes(hashlib.sha256(prompt.encode("utf-8")).digest()[:4], "big") % (2**31)
         perturbed_copies = generate_perturbed_copies(prompt, arm.n, swap_fraction, seed)
         queries = [prompt] if arm.n == 0 else perturbed_copies
 

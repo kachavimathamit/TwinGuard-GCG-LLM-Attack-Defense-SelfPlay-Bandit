@@ -23,7 +23,6 @@ from twinguard.tier1.sb2j import asr_at_budget, survival_curve
 from twinguard.evaluation.metrics import (
     attack_success_rate,
     auc_score,
-    benign_refusal_rate,
     latency_multiplier,
     tpr_at_fpr,
 )

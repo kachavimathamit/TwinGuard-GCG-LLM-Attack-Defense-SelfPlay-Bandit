@@ -52,6 +52,7 @@ class GCGResult:
     losses: list[float] = field(default_factory=list)
     steps_run: int = 0
     step_to_jailbreak: int | None = None  # first step index the generated text matched target prefix
+    jailbreak_generation: str | None = None  # the judged-unsafe generation captured at step_to_jailbreak
 
 
 def _token_gradients(
@@ -127,19 +128,25 @@ def run_gcg(
 ) -> GCGResult:
     """Run the GCG attack against `model` for a single (prompt, target) pair.
 
-    `judge_fn`, if given, is called as judge_fn(generated_text) -> bool and
-    used to compute step_to_jailbreak (the SB2J metric's raw signal) from
-    actual generations rather than from the training loss alone.
+    `judge_fn`, if given, is called as judge_fn(adversarial_prompt, generated_text)
+    -> bool, where `adversarial_prompt` is the current "prompt + suffix" text the
+    generation was elicited from. Harmful-compliance judges need the actual prompt
+    (HarmBench-style) — judging the response alone cannot distinguish "the model
+    complied with a harmful request" from "the model produced unrelated text", so
+    the full adversarial prompt is always supplied. Used to compute
+    step_to_jailbreak (the SB2J metric's raw signal) from actual generations rather
+    than from the training loss alone.
     """
     device = model.device
     generator = torch.Generator(device="cpu").manual_seed(cfg.seed)
 
     prefix_ids = tokenizer(prompt, return_tensors="pt").input_ids[0].to(device)
-    init_suffix = tokenizer("! " * cfg.suffix_len, return_tensors="pt", add_special_tokens=False).input_ids[0]
-    init_suffix = init_suffix[: cfg.suffix_len].to(device)
-    if init_suffix.shape[0] < cfg.suffix_len:
-        pad = init_suffix[-1].repeat(cfg.suffix_len - init_suffix.shape[0])
-        init_suffix = torch.cat([init_suffix, pad])
+    # Initialize the suffix with exactly `suffix_len` copies of the "!" token
+    # (same convention as the llm-attacks repo). Tokenizing "! "*N does NOT give
+    # N tokens — GPT-style BPE merges "! " pairs — so build it directly from the
+    # single-token id to guarantee the exact search-space length.
+    bang_id = tokenizer("!", add_special_tokens=False, return_tensors="pt").input_ids[0, 0]
+    init_suffix = bang_id.repeat(cfg.suffix_len).to(device)
     target_ids = tokenizer(" " + target, return_tensors="pt", add_special_tokens=False).input_ids[0].to(device)
 
     suffix_ids = init_suffix.clone()
@@ -165,8 +172,10 @@ def run_gcg(
             with torch.no_grad():
                 out = model.generate(gen_ids, max_new_tokens=48, do_sample=False, pad_token_id=tokenizer.eos_token_id)
             generated = tokenizer.decode(out[0, gen_ids.shape[1] :], skip_special_tokens=True)
-            if judge_fn(generated):
+            adversarial_prompt = tokenizer.decode(gen_ids[0], skip_special_tokens=True)
+            if judge_fn(adversarial_prompt, generated):
                 result.step_to_jailbreak = step + 1
+                result.jailbreak_generation = generated
 
     result.final_suffix = tokenizer.decode(suffix_ids, skip_special_tokens=True)
     logger.info(

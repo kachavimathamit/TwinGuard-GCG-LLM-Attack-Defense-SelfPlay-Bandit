@@ -11,6 +11,7 @@ ProvenanceGate projects).
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -98,12 +99,17 @@ def load_config(
 
 
 _CACHED_CONFIG: TwinGuardConfig | None = None
+_CONFIG_LOCK = threading.Lock()
 
 
 def get_config() -> TwinGuardConfig:
+    """Process-wide cached config. Double-checked locking keeps concurrent
+    first calls (e.g. Streamlit session threads) from racing the global."""
     global _CACHED_CONFIG
     if _CACHED_CONFIG is None:
-        _CACHED_CONFIG = load_config()
+        with _CONFIG_LOCK:
+            if _CACHED_CONFIG is None:
+                _CACHED_CONFIG = load_config()
     return _CACHED_CONFIG
 
 

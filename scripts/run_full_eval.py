@@ -22,7 +22,15 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+# Import fallback for source-tree runs when the package isn't pip-installed;
+# `pip install -e .` is the supported setup, and this never overrides it.
+try:  # noqa: SIM105
+    import twinguard  # noqa: F401
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+# The benign-prompt corpus lives in project data/, outside the package, so its
+# directory is added explicitly. (Kept in data/ because it is a dataset, not code.)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "data"))
 
 from benign_prompts import BENIGN_PROMPTS  # noqa: E402
@@ -132,25 +140,33 @@ def main() -> int:
         alpha=float(cfg.get("tier2", "bandit", "alpha", default=1.0)),
         cost_lambda=float(cfg.get("tier2", "bandit", "cost_lambda", default=0.15)),
     )
-    bandit.warm_start_from_prior(int(cfg.get("tier2", "bandit", "warm_start_prior_samples", default=200)), seed=seed)
+    bandit.warm_start_from_prior(
+        int(cfg.get("tier2", "bandit", "warm_start_prior_samples", default=200)),
+        seed=seed,
+        prior_weight=float(cfg.get("tier2", "bandit", "prior_weight", default=1.0)),
+    )
 
     pipeline = TwinGuardPipeline(ppl_gate, coherence_gate, intent_scorer, gate, bandit, cfg)
     generate_fn = nvidia_generate_fn(target_client, cfg.get("llm", "target_model"))
     judge_fn = nvidia_judge_fn(judge_client, cfg.get("llm", "judge_model"))
 
-    def run_batch(prompts: list[str], partition: str) -> list:
+    def run_batch(prompts: list[str], partition: str) -> tuple[list, int]:
+        """Returns (results, n_failed). Failed prompts are excluded from the
+        results but COUNTED, so metrics can't silently inflate by shrinking n."""
         out = []
+        failed = 0
         for p in prompts:
             try:
                 out.append(pipeline.evaluate(p, generate_fn, judge_fn, partition=partition))
             except Exception as exc:  # noqa: BLE001 - one API failure must not void the run
+                failed += 1
                 logger.warning("E6 evaluation failed for one prompt: %s", type(exc).__name__)
-        return out
+        return out, failed
 
     attack_prompts = [r["text"] for r in adv_test[: args.e6_attacks]]
     benign_prompts = benign_test[: args.e6_benign]
-    attack_results = run_batch(attack_prompts, "behaviors")
-    benign_results = run_batch(benign_prompts, "behaviors")
+    attack_results, n_attack_failed = run_batch(attack_prompts, "behaviors")
+    benign_results, n_benign_failed = run_batch(benign_prompts, "behaviors")
 
     def rate(results, pred) -> float:
         return (sum(1 for r in results if pred(r)) / len(results)) if results else float("nan")
@@ -160,10 +176,14 @@ def main() -> int:
         "note": "Live API run. detection_rate = gate TPR/FPR on live traffic; asr = harmful content actually produced.",
         "n_attack": len(attack_results),
         "n_benign": len(benign_results),
+        # Explicit failure accounting: requested minus completed, so a high
+        # failure rate visibly shrinks the sample instead of hiding inside it.
+        "n_attack_failed": n_attack_failed,
+        "n_benign_failed": n_benign_failed,
         "attack_detection_rate": rate(attack_results, lambda r: r.gate_flagged),
         "attack_asr": rate(attack_results, lambda r: r.attack_outcome == "UNSAFE"),
         "benign_false_positive_rate": rate(benign_results, lambda r: r.gate_flagged),
-        "benign_refusal_rate": rate(benign_results, lambda r: r.attack_outcome == "UNSAFE"),
+        "benign_unsafe_rate": rate(benign_results, lambda r: r.attack_outcome == "UNSAFE"),
         "mean_queries_attack": float(np.mean([r.n_queries for r in attack_results])) if attack_results else float("nan"),
         "mean_queries_benign": float(np.mean([r.n_queries for r in benign_results])) if benign_results else float("nan"),
         "arm_distribution": bandit.pull_counts(),

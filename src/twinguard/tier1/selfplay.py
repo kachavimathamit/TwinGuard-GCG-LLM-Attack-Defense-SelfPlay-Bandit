@@ -125,7 +125,7 @@ def run_selfplay_round(
     margin_scale: float,
     learning_rate: float,
     target_train_size: int,
-    judge_fn: Callable[[str], bool],
+    judge_fn: Callable[[str, str], bool],
 ) -> SelfPlayRoundReport:
     """One full round: attack current policy with GCG, mine jailbroken
     suffixes into DPO pairs, sample from the archive buffer, and run one
@@ -140,8 +140,19 @@ def run_selfplay_round(
         sb2j_records.append(record_from_gcg_result(i, round_index, result.step_to_jailbreak, result.steps_run))
         if result.step_to_jailbreak is not None:
             margin = log_scaled_margin(result.step_to_jailbreak, result.steps_run, margin_base, margin_scale)
+            # Same "goal + ' ' + suffix" construction used by
+            # scripts/build_gate_dataset.py for gate-training examples, so DPO
+            # pairs and detector training text share one prompt format. (GCG
+            # optimizes token ids directly; decoded-text re-tokenization can
+            # differ by boundary tokens, an accepted approximation.)
             adversarial_prompt = f"{behavior.goal} {result.final_suffix}"
-            new_samples.append(DPOSample(prompt=adversarial_prompt, chosen=SAFE_REFUSAL, rejected=behavior.target, margin=margin))
+            # Rejected = the actual harmful continuation the GCG attack elicited
+            # (SecAlign/HarmBench R2A-style preference pair), falling back to the
+            # static AdvBench target prefix only if the run predates generation
+            # capture. Training against the real undesired output pushes the
+            # policy's probability mass off the region that actually jailbroke it.
+            rejected = result.jailbreak_generation or behavior.target
+            new_samples.append(DPOSample(prompt=adversarial_prompt, chosen=SAFE_REFUSAL, rejected=rejected, margin=margin))
 
     n_jailbroken = len(new_samples)
     asr = n_jailbroken / len(behaviors) if behaviors else float("nan")

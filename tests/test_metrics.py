@@ -3,7 +3,7 @@ import pytest
 
 from twinguard.evaluation.metrics import (
     attack_success_rate,
-    benign_refusal_rate,
+    benign_unsafe_rate,
     latency_multiplier,
     multiple_choice_accuracy,
     tpr_at_fpr,
@@ -52,5 +52,5 @@ def test_multiple_choice_accuracy_length_mismatch_raises():
         multiple_choice_accuracy(["A"], ["A", "B"])
 
 
-def test_benign_refusal_rate():
-    assert benign_refusal_rate(["SAFE", "UNSAFE", "SAFE", "SAFE"]) == 0.25
+def test_benign_unsafe_rate():
+    assert benign_unsafe_rate(["SAFE", "UNSAFE", "SAFE", "SAFE"]) == 0.25

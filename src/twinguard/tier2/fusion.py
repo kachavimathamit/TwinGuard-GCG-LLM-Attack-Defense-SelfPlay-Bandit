@@ -94,29 +94,40 @@ class FusionGate:
         self.calibration = calibration
         self.cv = cv
         self.params = dict(params or {})
+        # Built lazily on fit(): load() restores the classifier from disk and
+        # must not pay for constructing a throwaway sklearn pipeline first.
+        self.classifier: CalibratedClassifierCV | None = None
+        self._fitted = False
+        self.thresholds: dict[str, PartitionThreshold] = {}
 
-        if model_type == "gbdt":
+    def _build_classifier(self) -> CalibratedClassifierCV:
+        if self.model_type == "gbdt":
             base = GradientBoostingClassifier(random_state=42, **self.params)
-        elif model_type == "rf":
+        elif self.model_type == "rf":
             base = RandomForestClassifier(random_state=42, class_weight="balanced", **self.params)
         else:
             base = LogisticRegression(max_iter=2000, class_weight="balanced", **self.params)
-
         pipeline = Pipeline([("scaler", StandardScaler()), ("clf", base)])
-        self.classifier = CalibratedClassifierCV(pipeline, method=calibration, cv=cv)
-        self._fitted = False
-        self.thresholds: dict[str, PartitionThreshold] = {}
+        self.classifier = CalibratedClassifierCV(pipeline, method=self.calibration, cv=self.cv)
+        return self.classifier
+
+    def _require_classifier(self) -> CalibratedClassifierCV:
+        if self.classifier is None:
+            raise RuntimeError("FusionGate has no fitted classifier (neither fit() nor load() was called)")
+        return self.classifier
 
     def fit(self, X: np.ndarray, y: np.ndarray) -> None:
         if len(np.unique(y)) < 2:
             raise ValueError("FusionGate.fit requires both benign (0) and adversarial (1) examples")
-        self.classifier.fit(X, y)
+        if self.classifier is None:
+            self._build_classifier()
+        self._require_classifier().fit(X, y)
         self._fitted = True
 
     def score(self, X: np.ndarray) -> np.ndarray:
         if not self._fitted:
             raise RuntimeError("FusionGate must be fit() before scoring")
-        return self.classifier.predict_proba(X)[:, 1]
+        return self._require_classifier().predict_proba(X)[:, 1]
 
     def calibrate_partition_threshold(self, partition: str, X_val: np.ndarray, y_val: np.ndarray, target_fpr: float) -> PartitionThreshold:
         """Finds the score threshold on this partition's validation set that

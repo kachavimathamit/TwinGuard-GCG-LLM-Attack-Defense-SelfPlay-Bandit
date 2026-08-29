@@ -39,7 +39,7 @@ project: {seed: 42}
 advbench: {repo_url: "x", behaviors_file: "b.csv", strings_file: "s.csv", local_dir: "data/advbench", train_frac: 0.6, val_frac: 0.2, test_frac: 0.2}
 tier1: {scale: smoke}
 tier2:
-  gate: {ppl: {model: gpt2, window_sizes: [8,16,32]}, coherence: {model: x}, fusion: {model_type: logistic, calibration: isotonic, target_fpr: 0.05}}
+  gate: {ppl: {model: gpt2, window_sizes: [8,16,32]}, coherence: {model: x}, fusion: {calibration: sigmoid, target_fpr: 0.05}}
   bandit: {alpha: 1.0, cost_lambda: 0.1, arms: [{name: no_op, n: 0, perturb: none}, {name: swap_n1, n: 1, perturb: char_swap}]}
   smoothing: {swap_fraction: 0.1}
 llm: {judge_model: x, target_model: x, request_timeout_s: 5, max_retries: 0}

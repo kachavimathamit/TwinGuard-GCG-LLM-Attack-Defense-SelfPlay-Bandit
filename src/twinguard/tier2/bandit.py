@@ -37,24 +37,42 @@ class LinUCB:
     context_dim: int
     alpha: float = 1.0
     cost_lambda: float = 0.15
+    # Ridge/prior precision on A (Li et al. 2010 use A0 = I). A = lambda*I + sum(xx^T)
+    # is symmetric positive definite by construction, so plain inversion is safe in
+    # exact arithmetic; the solve path below still guards against fp-degeneracy.
+    ridge_lambda: float = 1.0
     _A: dict[str, np.ndarray] = field(init=False, repr=False)
     _b: dict[str, np.ndarray] = field(init=False, repr=False)
     _n_pulls: dict[str, int] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        self._A = {a.name: np.eye(self.context_dim) for a in self.arms}
+        self._A = {a.name: self.ridge_lambda * np.eye(self.context_dim) for a in self.arms}
         self._b = {a.name: np.zeros(self.context_dim) for a in self.arms}
         self._n_pulls = {a.name: 0 for a in self.arms}
+
+    def _solve_spd(self, arm_name: str, rhs: np.ndarray) -> np.ndarray:
+        """Solve A x = rhs for an arm's SPD design matrix. Uses Cholesky-style
+        np.linalg.solve (never explicit inv), falling back to the SVD-based
+        pseudoinverse — with a loud warning — if A is degenerate (which should
+        be impossible for lambda > 0 and finite contexts)."""
+        A = self._A[arm_name]
+        try:
+            return np.linalg.solve(A, rhs)
+        except np.linalg.LinAlgError:
+            logger.warning("LinUCB design matrix for arm '%s' is singular; using pinv fallback", arm_name)
+            return np.linalg.pinv(A, hermitian=True) @ rhs
 
     def select_arm(self, context: np.ndarray) -> Arm:
         if context.shape[0] != self.context_dim:
             raise ValueError(f"context dim {context.shape[0]} != expected {self.context_dim}")
         best_arm, best_ucb = None, -np.inf
         for arm in self.arms:
-            A_inv = np.linalg.inv(self._A[arm.name])
-            theta = A_inv @ self._b[arm.name]
+            theta = self._solve_spd(arm.name, self._b[arm.name])
             mean = float(theta @ context)
-            uncertainty = self.alpha * float(np.sqrt(context @ A_inv @ context))
+            # x^T A^-1 x via one solve; clamp at 0 because fp error can make the
+            # quadratic form slightly negative, and sqrt(<0) would poison UCB with NaN.
+            var = max(0.0, float(context @ self._solve_spd(arm.name, context)))
+            uncertainty = self.alpha * float(np.sqrt(var))
             ucb = mean + uncertainty
             if ucb > best_ucb:
                 best_ucb, best_arm = ucb, arm
@@ -76,7 +94,7 @@ class LinUCB:
     def pull_counts(self) -> dict[str, int]:
         return dict(self._n_pulls)
 
-    def warm_start_from_prior(self, n_samples: int = 200, seed: int = 42) -> None:
+    def warm_start_from_prior(self, n_samples: int = 200, seed: int = 42, prior_weight: float = 1.0) -> None:
         """Seed every arm with synthetic pseudo-observations encoding the
         design prior, so a freshly constructed bandit is not uniformly
         ignorant.
@@ -97,6 +115,11 @@ class LinUCB:
         linearly. At gate_score ~ 0 the residual term vanishes for every arm
         and the cost term alone decides, so benign traffic still converges to
         no-op as the plan requires; at gate_score ~ 1 smoothing dominates.
+
+        `prior_weight` scales each pseudo-observation's contribution to A/b.
+        Values < 1 keep the prior a weak hint so measured traffic quickly
+        outweighs n_samples synthetic rows; the default 1.0 preserves the
+        original behavior.
         """
         max_n = max((a.n for a in self.arms), default=0)
         rng = np.random.RandomState(seed)
@@ -112,8 +135,8 @@ class LinUCB:
                 residual_risk = gate_score * math.exp(-arm.n / 2.0)
                 cost = self.cost_lambda * (arm.n / max_n if max_n else 0.0)
                 reward = -residual_risk - cost
-                self._A[arm.name] += np.outer(context, context)
-                self._b[arm.name] += reward * context
+                self._A[arm.name] += prior_weight * np.outer(context, context)
+                self._b[arm.name] += prior_weight * reward * context
 
     def warm_start_from_events(self, events: list[dict]) -> int:
         """Replay real logged detection events (twinguard.storage.db

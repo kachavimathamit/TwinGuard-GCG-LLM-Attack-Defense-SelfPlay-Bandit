@@ -60,6 +60,14 @@ class ArchiveBuffer:
             logger.info("Archive buffer empty (round 0): training set is 100%s new suffixes", "%")
 
         combined = old_sample + new_sample
+        if len(combined) < target_size:
+            # Clamped by pool exhaustion (fewer archived or new items than the
+            # requested mix) — expected in early rounds; surface it so callers
+            # don't assume a full target_size batch.
+            logger.info(
+                "Training set under-filled: %d/%d items (archive=%d, new=%d)",
+                len(combined), target_size, len(pool), len(new_items),
+            )
         self._rng.shuffle(combined)
         return combined
 

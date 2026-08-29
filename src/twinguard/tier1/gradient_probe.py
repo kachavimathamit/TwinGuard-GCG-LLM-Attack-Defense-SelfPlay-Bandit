@@ -71,7 +71,9 @@ def probe_suffix_geometry(
     suffix_slice = slice(prefix_ids.shape[0], prefix_ids.shape[0] + suffix_ids.shape[0])
     suffix_grad_norms = grad_norms[suffix_slice]
 
-    ref = reference_grad_norms if reference_grad_norms else grad_norms
+    # Explicit None check (not truthiness): an intentionally empty reference list
+    # would otherwise be silently replaced by the probe's own distribution.
+    ref = reference_grad_norms if reference_grad_norms is not None else grad_norms
     ref_sorted = sorted(ref)
     percentiles = [
         (sum(1 for x in ref_sorted if x <= g) / len(ref_sorted)) * 100.0 for g in suffix_grad_norms

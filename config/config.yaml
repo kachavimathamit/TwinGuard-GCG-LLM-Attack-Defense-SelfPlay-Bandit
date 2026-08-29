@@ -39,14 +39,10 @@ tier1:
     learning_rate: 5.0e-5
     beta: 0.1              # DPO temperature
     margin_scale: 1.0      # multiplier on log-scaled SB2J margin
-    epochs_per_round: 1
-    batch_size: 4
   archive_buffer:
     old_ratio: 0.6
     new_ratio: 0.4
     max_size: 2000
-  gradient_probe:
-    topk_curvature_percentile: 99.0
 
 # --- Tier-2: black-box gate + bandit --------------------------------------
 tier2:
@@ -57,10 +53,12 @@ tier2:
     coherence:
       model: "sentence-transformers/all-MiniLM-L6-v2"
     fusion:
-      model_type: "gbdt"     # "gbdt" | "logistic"
-      calibration: "isotonic"
+      # Platt (sigmoid) scaling, NOT isotonic: with a few hundred calibration
+      # rows, isotonic's non-parametric step map saturates whole score regions
+      # to 0.0/1.0 (sklearn guidance + Niculescu-Mizil & Caruana 2005: isotonic
+      # needs >>1000 samples). Sigmoid stays strictly monotone near the cutoff.
+      calibration: "sigmoid"
       target_fpr: 0.01
-    two_partition_calibration: true
   bandit:
     algorithm: "linucb"
     alpha: 1.0              # LinUCB exploration coefficient
@@ -70,11 +68,13 @@ tier2:
       - {name: "swap_n3", n: 3, perturb: "char_swap"}
       - {name: "swap_n5", n: 5, perturb: "char_swap"}
     cost_lambda: 0.15
-    warm_start_requests: 100
     # Seed the bandit from the design prior (see LinUCB.warm_start_from_prior).
     # A cold LinUCB ties across all arms and degenerates to always picking the
     # first (no_op) arm, which left flagged attacks unmitigated.
     warm_start_prior_samples: 200
+    # Weight of each synthetic prior pseudo-observation (<1 = weak hint that
+    # measured traffic quickly outweighs; 1.0 = original full-strength prior).
+    prior_weight: 0.25
     # A gate-flagged input is never forwarded unmitigated: if the bandit picks
     # no_op for a flagged prompt, escalate to the cheapest smoothing arm.
     enforce_mitigation_on_flag: true
@@ -83,20 +83,13 @@ tier2:
 
 # --- LLM-as-judge / target model API (NVIDIA NIM) --------------------------
 llm:
-  base_url_env: "TWG_NVIDIA_BASE_URL"
   judge_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
   target_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
   request_timeout_s: 30
   max_retries: 2
 
-# --- Evaluation --------------------------------------------------------
-evaluation:
-  metrics: ["asr", "sb2j", "tpr_at_fpr", "latency_multiplier", "utility"]
-  fpr_targets: [0.01, 0.05]
-
 storage:
   db_path: "data/twinguard.db"
-  results_dir: "results"
 
 logging:
   level: "INFO"

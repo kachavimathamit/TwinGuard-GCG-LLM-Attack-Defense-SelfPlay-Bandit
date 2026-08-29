@@ -8,6 +8,9 @@ version = "0.1.0"
 description = "TwinGuard - Two-Tier Self-Play Hardening + Bandit-Gated Inference Defense against GCG adversarial-suffix attacks (Zou et al. 2023)"
 requires-python = ">=3.10"
 
+[project.scripts]
+twinguard = "twinguard.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

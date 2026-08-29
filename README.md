@@ -147,8 +147,9 @@ default (see `tests/README` note in each test module's docstring).
   judged UNSAFE; right-censored at the step budget if never jailbroken.
   Drives the DPO margin (`log_scaled_margin`) and the survival-curve metric.
 - **Fusion gate** (`tier2/fusion.py`): `GradientBoostingClassifier` (or
-  logistic regression) wrapped in `CalibratedClassifierCV` (isotonic by
-  default), with a separate decision threshold per AdvBench partition
+  logistic regression / random forest) wrapped in `CalibratedClassifierCV`
+  (Platt/sigmoid by default — isotonic saturates on this corpus size), with a
+  separate decision threshold per AdvBench partition
   chosen to hit `tier2.gate.fusion.target_fpr` without exceeding it.
 - **LinUCB** (`tier2/bandit.py`): standard disjoint LinUCB (Li et al. 2010)
   over 4 arms; `alpha` controls exploration, `cost_lambda` trades off query

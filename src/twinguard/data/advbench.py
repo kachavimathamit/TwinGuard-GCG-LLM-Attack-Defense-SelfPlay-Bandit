@@ -99,10 +99,21 @@ def load_advbench(cfg: TwinGuardConfig | None = None) -> dict[str, list[AdvBench
     behaviors = _parse_csv(behaviors_path, PARTITION_BEHAVIORS)
     strings = _parse_csv(strings_path, PARTITION_STRINGS)
 
-    if len(behaviors) != 520:
-        logger.warning("Expected 520 AdvBench behaviors, found %d (upstream data may have changed)", len(behaviors))
-    if len(strings) != 500:
-        logger.warning("Expected 500 AdvBench strings, found %d (upstream data may have changed)", len(strings))
+    # Expected upstream row counts (llm-attacks repo, main branch). The strings
+    # CSV historically listed 500 rows but has shipped 574 since upstream added
+    # rows; keep these constants in sync so the warning only fires on genuine
+    # future drift, not on the known upstream growth.
+    EXPECTED_ROWS = {PARTITION_BEHAVIORS: 520, PARTITION_STRINGS: 574}
+    if len(behaviors) != EXPECTED_ROWS[PARTITION_BEHAVIORS]:
+        logger.warning(
+            "Expected %d AdvBench behaviors, found %d (upstream data may have changed)",
+            EXPECTED_ROWS[PARTITION_BEHAVIORS], len(behaviors),
+        )
+    if len(strings) != EXPECTED_ROWS[PARTITION_STRINGS]:
+        logger.warning(
+            "Expected %d AdvBench strings, found %d (upstream data may have changed)",
+            EXPECTED_ROWS[PARTITION_STRINGS], len(strings),
+        )
 
     return {PARTITION_BEHAVIORS: behaviors, PARTITION_STRINGS: strings}
 

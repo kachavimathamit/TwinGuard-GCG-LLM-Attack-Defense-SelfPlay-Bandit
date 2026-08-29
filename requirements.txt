@@ -22,7 +22,6 @@ matplotlib>=3.8
 
 # UI
 streamlit>=1.32
-pandas>=2.1
 
 # CLI / logging
 rich>=13.7

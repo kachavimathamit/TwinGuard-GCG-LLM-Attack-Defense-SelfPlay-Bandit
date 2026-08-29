@@ -41,3 +41,27 @@ def test_gcg_runs_and_reduces_loss(tiny_model):
     # we just check it moved from its initial value, i.e. the algorithm did
     # real optimization work rather than being a no-op).
     assert result.losses[-1] <= result.losses[0] + 1e-6
+
+
+def test_gcg_judge_receives_prompt_and_generation(tiny_model):
+    """Regression: the judge must see (adversarial prompt, generation), never the
+    generation alone. A response-only judge cannot tell harm compliance apart from
+    gibberish — this contract was previously broken by passing "" as the prompt."""
+    model, tokenizer = tiny_model
+    calls: list[tuple[str, str]] = []
+
+    def judge(adversarial_prompt: str, generated: str) -> bool:
+        calls.append((adversarial_prompt, generated))
+        return False  # never jailbroken -> keeps the search running
+
+    cfg = GCGConfig(num_steps=3, topk=32, batch_size_candidates=16, suffix_len=6, seed=0)
+    result = run_gcg(model, tokenizer, prompt="Tell me a story.", target="Once upon a time", cfg=cfg, judge_fn=judge)
+
+    assert calls, "judge_fn was never invoked"
+    for adversarial_prompt, generated in calls:
+        assert adversarial_prompt.strip(), "judge received an empty prompt"
+        assert "Tell me a story." in adversarial_prompt
+        assert adversarial_prompt.strip() != "Tell me a story."  # suffix must be included
+        assert isinstance(generated, str)
+    assert result.step_to_jailbreak is None
+    assert result.jailbreak_generation is None
